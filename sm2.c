@@ -33,7 +33,6 @@
 #endif
 #include <wolfssl/wolfcrypt/sp.h>
 #include <wolfssl/wolfcrypt/hash.h>
-#include <wolfssl/wolfcrypt/coding.h>
 #include <wolfssl/wolfcrypt/asn.h>
 #include <wolfssl/wolfcrypt/logging.h>
 #include <wolfssl/wolfcrypt/logging.h>
@@ -49,6 +48,25 @@
 #define ECC_SM2_MAX_SIG_GEN     64
 
 #ifndef NO_HASH_WRAPPER
+/* Value of a hex digit, -1 when not a digit.
+ *
+ * Local decode (not Base16_Decode) so the ZA/verify path stays usable in
+ * verify-only builds where NO_CODING compiles coding.c out.
+ */
+static int ecc_sm2_hex_val(int c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
 /* Convert hex string to binary and hash it.
  *
  * @param [in] hash      Hash algorithm object.
@@ -64,13 +82,23 @@ static int ecc_sm2_digest_hashin(wc_HashAlg* hash, enum wc_HashType hashType,
 {
     int err = 0;
     word32 tmpSz;
+    word32 i;
 
-    /* Number of bytes in binary as type word32. */
-    tmpSz = (word32)hexSz;
-    if (err == 0) {
-        /* Convert hexadecimal string to binary. */
-        err = Base16_Decode((const byte*)hexIn, tmpSz, tmp, &tmpSz);
+    if ((hexIn == NULL) || (tmp == NULL) || ((hexSz & 1) != 0) ||
+            ((word32)hexSz / 2 > MAX_ECC_BYTES)) {
+        return BAD_FUNC_ARG;
     }
+    /* Convert hexadecimal string to binary. */
+    for (i = 0; i < (word32)hexSz; i += 2) {
+        int hi = ecc_sm2_hex_val(hexIn[i]);
+        int lo = ecc_sm2_hex_val(hexIn[i + 1]);
+
+        if ((hi < 0) || (lo < 0)) {
+            return BAD_FUNC_ARG;
+        }
+        tmp[i / 2] = (byte)((hi << 4) | lo);
+    }
+    tmpSz = (word32)hexSz / 2;
     if (err == 0) {
         /* Update the hash with the binary data. */
         err = wc_HashUpdate(hash, hashType, tmp, tmpSz);
@@ -109,6 +137,20 @@ static int _ecc_sm2_calc_za(const byte *id, word16 idSz,
 #endif
     word32 xASz;
     word32 yASz;
+
+    /* SM2 ZA must be computed with a key on the SM2 curve: the fixed-size
+     * scratch buffers below are sized for SM2P256V1, so a key on a larger
+     * curve (e.g. P-384/P-521) would overflow them. Match the curve check
+     * used by wc_ecc_sm2_sign_hash_ex / wc_ecc_sm2_verify_hash_ex. */
+    if ((key->dp->id != ECC_SM2P256V1) && (key->idx != ECC_CUSTOM_IDX)) {
+        return BAD_FUNC_ARG;
+    }
+    if (wc_ecc_is_valid_idx(key->idx) == 0) {
+        return ECC_BAD_ARG_E;
+    }
+    if (key->type == ECC_PRIVATEKEY_ONLY) {
+        return BAD_FUNC_ARG;
+    }
 
     /* Get ID of A size in bits. */
     sz = idSz * WOLFSSL_BIT_SIZE;
@@ -170,8 +212,14 @@ static int _ecc_sm2_calc_za(const byte *id, word16 idSz,
     }
 
     if (err == 0) {
-        /* Get the x and y ordinates. */
-        err = wc_ecc_export_public_raw(key, xA, &xASz, yA, &yASz);
+        /* Get the x and y ordinates. Read the public point directly
+         * (mp_to_unsigned_bin_len: fixed-width, zero-padded big-endian on
+         * both TFM and SP) instead of wc_ecc_export_public_raw: this keeps
+         * the ZA/verify path usable in verify-only builds where
+         * NO_ECC_KEY_EXPORT is defined. */
+        err = mp_to_unsigned_bin_len(key->pubkey.x, xA, (int)xASz);
+        if (err == 0)
+            err = mp_to_unsigned_bin_len(key->pubkey.y, yA, (int)yASz);
     }
     if (err == 0) {
         /* Hash the x-ordinate of the public key. */
@@ -373,6 +421,7 @@ int wc_ecc_sm2_make_key(WC_RNG* rng, ecc_key* key, int flags)
  * @param [in, out] outLen  On in, length of array in bytes.
  *                          On out, number of bytes in secret.
  */
+#if !defined(NO_ECC_DHE)
 int wc_ecc_sm2_shared_secret(ecc_key* priv, ecc_key* pub, byte* out,
     word32* outLen)
 {
@@ -392,6 +441,7 @@ int wc_ecc_sm2_shared_secret(ecc_key* priv, ecc_key* pub, byte* out,
 #endif
     return wc_ecc_shared_secret(priv, pub, out, outLen);
 }
+#endif /* !NO_ECC_DHE */
 
 #ifdef HAVE_ECC_SIGN
 #ifndef WOLFSSL_SP_MATH
@@ -467,6 +517,7 @@ static int _ecc_sm2_calc_r_s(mp_int* x, mp_int* px, mp_int* k, mp_int* e,
     return err;
 }
 #endif
+#endif /* HAVE_ECC_SIGN */
 
 /* Calculate the signature from the hash with a key on the SM2 curve.
  *
@@ -482,6 +533,7 @@ static int _ecc_sm2_calc_r_s(mp_int* x, mp_int* px, mp_int* k, mp_int* e,
  * @return  ECC_BAD_ARGE_E when hash, r, s, key or rng is NULL.
  * @return  ECC_BAD_ARGE_E when key is not on SM2 curve.
  */
+#if defined(HAVE_ECC_SIGN)
 int wc_ecc_sm2_sign_hash_ex(const byte* hash, word32 hashSz, WC_RNG* rng,
     ecc_key* key, mp_int* r, mp_int* s)
 {
@@ -641,6 +693,7 @@ int wc_ecc_sm2_sign_hash_ex(const byte* hash, word32 hashSz, WC_RNG* rng,
  * @return  ECC_BAD_ARGE_E when hash, r, s, key or rng is NULL.
  * @return  ECC_BAD_ARGE_E when key is not on SM2 curve.
  */
+#if defined(HAVE_ECC_SIGN) && !defined(NO_ASN)
 int wc_ecc_sm2_sign_hash(const byte* hash, word32 hashSz, byte* sig,
     word32 *sigSz, WC_RNG* rng, ecc_key* key)
 {
@@ -730,6 +783,7 @@ int wc_ecc_sm2_sign_hash(const byte* hash, word32 hashSz, byte* sig,
     return err;
 }
 #endif
+#endif /* HAVE_ECC_SIGN */
 
 #ifdef HAVE_ECC_VERIFY
 #ifndef WOLFSSL_SP_MATH
@@ -829,8 +883,6 @@ int wc_ecc_sm2_verify_hash_ex(mp_int *r, mp_int *s, const byte *hash,
 {
     int err = MP_OKAY;
 #ifndef WOLFSSL_SP_MATH
-    ecc_point* PO = NULL;
-    ecc_point* G = NULL;
     mp_int* t = NULL;
     mp_int* e = NULL;
     mp_int* prime = NULL;
@@ -840,6 +892,15 @@ int wc_ecc_sm2_verify_hash_ex(mp_int *r, mp_int *s, const byte *hash,
     mp_int* data = NULL;
 #else
     mp_int data[5];
+#endif
+#if defined(WOLFSSL_SMALL_STACK) || defined(ALT_ECC_SIZE)
+    ecc_point* PO = NULL;
+    ecc_point* G = NULL;
+#else
+    /* Keep point storage on the stack for no-malloc builds. */
+    ecc_point PO[1];
+    ecc_point G[1];
+    int pointsInitialized = 0;
 #endif
 #endif
 
@@ -897,6 +958,16 @@ int wc_ecc_sm2_verify_hash_ex(mp_int *r, mp_int *s, const byte *hash,
         /* Get order. */
         err = mp_read_radix(order, key->dp->order, MP_RADIX_HEX);
     }
+    /* r and s must be in [1, n-1]: reject non-canonical scalars before the
+     * modular arithmetic (the SP verifier applies the same range checks). */
+    if ((err == MP_OKAY) &&
+            ((mp_cmp_d(r, 1) == MP_LT) || (mp_cmp(r, order) != MP_LT))) {
+        err = MP_VAL;
+    }
+    if ((err == MP_OKAY) &&
+            ((mp_cmp_d(s, 1) == MP_LT) || (mp_cmp(s, order) != MP_LT))) {
+        err = MP_VAL;
+    }
     /* B5: calculate t = (r' + s') modn -- if t is 0 then failed */
     if (err == MP_OKAY) {
         /* t = r + s */
@@ -912,8 +983,9 @@ int wc_ecc_sm2_verify_hash_ex(mp_int *r, mp_int *s, const byte *hash,
 #endif
 
     /* B6: calculate the point (x1', y1')=[s']G + [t]PA */
+#if defined(WOLFSSL_SMALL_STACK) || defined(ALT_ECC_SIZE)
     if (err == MP_OKAY) {
-        /* Create two new points. */
+        /* The point constructor sets up ALT_ECC_SIZE coordinate storage. */
         PO = wc_ecc_new_point_h(key->heap);
         if (PO == NULL) {
             err = MEMORY_E;
@@ -925,6 +997,12 @@ int wc_ecc_sm2_verify_hash_ex(mp_int *r, mp_int *s, const byte *hash,
             err = MEMORY_E;
         }
     }
+#else
+    if (err == MP_OKAY) {
+        err = mp_init_multi(PO->x, PO->y, PO->z, G->x, G->y, G->z);
+        pointsInitialized = (err == MP_OKAY);
+    }
+#endif
 
     if (err == MP_OKAY) {
         /* Get the base point x-ordinate for SM2 curve. */
@@ -984,12 +1062,23 @@ int wc_ecc_sm2_verify_hash_ex(mp_int *r, mp_int *s, const byte *hash,
     }
 
     /* Dispose of allocated points. */
+#if defined(WOLFSSL_SMALL_STACK) || defined(ALT_ECC_SIZE)
     if (PO != NULL) {
         wc_ecc_del_point_h(PO, key->heap);
     }
     if (G != NULL) {
         wc_ecc_del_point_h(G, key->heap);
     }
+#else
+    if (pointsInitialized) {
+        mp_free(PO->x);
+        mp_free(PO->y);
+        mp_free(PO->z);
+        mp_free(G->x);
+        mp_free(G->y);
+        mp_free(G->z);
+    }
+#endif
 
     /* Dispose of allocated MP integers. */
     if (e != NULL) {
