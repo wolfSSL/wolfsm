@@ -145,6 +145,9 @@ static int _ecc_sm2_calc_za(const byte *id, word16 idSz,
     if ((key->dp->id != ECC_SM2P256V1) && (key->idx != ECC_CUSTOM_IDX)) {
         return BAD_FUNC_ARG;
     }
+    if (wc_ecc_is_valid_idx(key->idx) == 0) {
+        return ECC_BAD_ARG_E;
+    }
     if (key->type == ECC_PRIVATEKEY_ONLY) {
         return BAD_FUNC_ARG;
     }
