@@ -138,8 +138,12 @@ static int _ecc_sm2_calc_za(const byte *id, word16 idSz,
     word32 xASz;
     word32 yASz;
 
-    if (wc_ecc_is_valid_idx(key->idx) == 0) {
-        return ECC_BAD_ARG_E;
+    /* SM2 ZA must be computed with a key on the SM2 curve: the fixed-size
+     * scratch buffers below are sized for SM2P256V1, so a key on a larger
+     * curve (e.g. P-384/P-521) would overflow them. Match the curve check
+     * used by wc_ecc_sm2_sign_hash_ex / wc_ecc_sm2_verify_hash_ex. */
+    if ((key->dp->id != ECC_SM2P256V1) && (key->idx != ECC_CUSTOM_IDX)) {
+        return BAD_FUNC_ARG;
     }
     if (key->type == ECC_PRIVATEKEY_ONLY) {
         return BAD_FUNC_ARG;
