@@ -951,6 +951,16 @@ int wc_ecc_sm2_verify_hash_ex(mp_int *r, mp_int *s, const byte *hash,
         /* Get order. */
         err = mp_read_radix(order, key->dp->order, MP_RADIX_HEX);
     }
+    /* r and s must be in [1, n-1]: reject non-canonical scalars before the
+     * modular arithmetic (the SP verifier applies the same range checks). */
+    if ((err == MP_OKAY) &&
+            ((mp_cmp_d(r, 1) != MP_GT) || (mp_cmp(r, order) != MP_LT))) {
+        err = MP_VAL;
+    }
+    if ((err == MP_OKAY) &&
+            ((mp_cmp_d(s, 1) != MP_GT) || (mp_cmp(s, order) != MP_LT))) {
+        err = MP_VAL;
+    }
     /* B5: calculate t = (r' + s') modn -- if t is 0 then failed */
     if (err == MP_OKAY) {
         /* t = r + s */
