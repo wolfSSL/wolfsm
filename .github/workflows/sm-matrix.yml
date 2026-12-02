@@ -45,6 +45,18 @@ jobs:
           - name: sp-validate-keygen
             flags: '--enable-sp'
             cflags: '-DWOLFSSL_VALIDATE_ECC_KEYGEN'
+          - name: verify-only
+            flags: '--enable-heapmath'
+            cflags: ''
+            verify_only: true
+          - name: verify-only-alt-ecc-size
+            flags: '--enable-fastmath'
+            cflags: '-DALT_ECC_SIZE'
+            verify_only: true
+          - name: verify-only-no-malloc
+            flags: '--enable-fastmath'
+            cflags: '-DWOLFSSL_NO_MALLOC'
+            verify_only: true
     env:
       SM_FLAGS: >-
         --enable-sm3 --enable-sm4-ecb --enable-sm4-cbc --enable-sm4-ctr
@@ -66,19 +78,38 @@ jobs:
           ./install.sh ../wolfssl
           cd ../wolfssl
           ./autogen.sh
-          ./configure $SM_FLAGS ${{ matrix.config.flags }} \
-              CFLAGS="${{ matrix.config.cflags }}"
+          if [[ "${{ matrix.config.verify_only }}" == "true" ]]; then
+            verify_cflags="-DNO_CODING -DNO_ECC_EXPORT -DNO_ECC_KEY_EXPORT"
+            verify_cflags+=" -DNO_ECC_SIGN -DNO_ECC_DHE -DWOLFSSL_PUBLIC_MP"
+            ./configure $SM_FLAGS ${{ matrix.config.flags }} \
+                --enable-cryptonly --disable-asn --disable-rsa --disable-dh \
+                --disable-crypttests --enable-static --disable-shared \
+                CFLAGS="$verify_cflags ${{ matrix.config.cflags }}"
+          else
+            ./configure $SM_FLAGS ${{ matrix.config.flags }} \
+                CFLAGS="${{ matrix.config.cflags }}"
+          fi
           make -j"$(nproc)"
 
+      - name: SM2 verify-only regression test
+        if: matrix.config.verify_only
+        run: |
+          cc -Wall -Wextra -Werror -I../wolfssl tests/sm2-verify-only.c \
+              ../wolfssl/src/.libs/libwolfssl.a -pthread -lm -o sm2-verify-only
+          ./sm2-verify-only
+
       - name: wolfCrypt test (SM2/SM3/SM4 algorithm self-tests)
+        if: "!matrix.config.verify_only"
         working-directory: ../wolfssl
         run: ./wolfcrypt/test/testwolfcrypt
 
       - name: SM2 cipher-suite unit test
+        if: "!matrix.config.verify_only"
         working-directory: ../wolfssl
         run: ./tests/unit.test ./tests/test-sm2.conf
 
       - name: SM benchmark
+        if: "!matrix.config.verify_only"
         working-directory: ../wolfssl
         run: ./wolfcrypt/benchmark/benchmark -sm2 -sm3 -sm4-cbc -sm4-gcm -sm4-ccm
 

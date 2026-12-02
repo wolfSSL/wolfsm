@@ -138,6 +138,13 @@ static int _ecc_sm2_calc_za(const byte *id, word16 idSz,
     word32 xASz;
     word32 yASz;
 
+    if (wc_ecc_is_valid_idx(key->idx) == 0) {
+        return ECC_BAD_ARG_E;
+    }
+    if (key->type == ECC_PRIVATEKEY_ONLY) {
+        return BAD_FUNC_ARG;
+    }
+
     /* Get ID of A size in bits. */
     sz = idSz * WOLFSSL_BIT_SIZE;
     /* Set big-endian 16-bit word. */
@@ -202,7 +209,7 @@ static int _ecc_sm2_calc_za(const byte *id, word16 idSz,
          * (mp_to_unsigned_bin_len: fixed-width, zero-padded big-endian on
          * both TFM and SP) instead of wc_ecc_export_public_raw: this keeps
          * the ZA/verify path usable in verify-only builds where
-         * NO_ECC_EXPORT is defined. */
+         * NO_ECC_KEY_EXPORT is defined. */
         err = mp_to_unsigned_bin_len(key->pubkey.x, xA, (int)xASz);
         if (err == 0)
             err = mp_to_unsigned_bin_len(key->pubkey.y, yA, (int)yASz);
@@ -876,14 +883,17 @@ int wc_ecc_sm2_verify_hash_ex(mp_int *r, mp_int *s, const byte *hash,
     mp_int* order = NULL;
 #ifdef WOLFSSL_SMALL_STACK
     mp_int* data = NULL;
+#else
+    mp_int data[5];
+#endif
+#if defined(WOLFSSL_SMALL_STACK) || defined(ALT_ECC_SIZE)
     ecc_point* PO = NULL;
     ecc_point* G = NULL;
 #else
-    mp_int data[5];
-    /* Stack points: wolfBoot is no-malloc, so keep the verify temporaries
-     * off the heap (WOLFSSL_SMALL_STACK builds use the heap path below). */
+    /* Keep point storage on the stack for no-malloc builds. */
     ecc_point PO[1];
     ecc_point G[1];
+    int pointsInitialized = 0;
 #endif
 #endif
 
@@ -956,9 +966,9 @@ int wc_ecc_sm2_verify_hash_ex(mp_int *r, mp_int *s, const byte *hash,
 #endif
 
     /* B6: calculate the point (x1', y1')=[s']G + [t]PA */
-#ifdef WOLFSSL_SMALL_STACK
+#if defined(WOLFSSL_SMALL_STACK) || defined(ALT_ECC_SIZE)
     if (err == MP_OKAY) {
-        /* Create two new points. */
+        /* The point constructor sets up ALT_ECC_SIZE coordinate storage. */
         PO = wc_ecc_new_point_h(key->heap);
         if (PO == NULL) {
             err = MEMORY_E;
@@ -973,6 +983,7 @@ int wc_ecc_sm2_verify_hash_ex(mp_int *r, mp_int *s, const byte *hash,
 #else
     if (err == MP_OKAY) {
         err = mp_init_multi(PO->x, PO->y, PO->z, G->x, G->y, G->z);
+        pointsInitialized = (err == MP_OKAY);
     }
 #endif
 
@@ -1034,7 +1045,7 @@ int wc_ecc_sm2_verify_hash_ex(mp_int *r, mp_int *s, const byte *hash,
     }
 
     /* Dispose of allocated points. */
-#ifdef WOLFSSL_SMALL_STACK
+#if defined(WOLFSSL_SMALL_STACK) || defined(ALT_ECC_SIZE)
     if (PO != NULL) {
         wc_ecc_del_point_h(PO, key->heap);
     }
@@ -1042,12 +1053,14 @@ int wc_ecc_sm2_verify_hash_ex(mp_int *r, mp_int *s, const byte *hash,
         wc_ecc_del_point_h(G, key->heap);
     }
 #else
-    mp_free(PO->x);
-    mp_free(PO->y);
-    mp_free(PO->z);
-    mp_free(G->x);
-    mp_free(G->y);
-    mp_free(G->z);
+    if (pointsInitialized) {
+        mp_free(PO->x);
+        mp_free(PO->y);
+        mp_free(PO->z);
+        mp_free(G->x);
+        mp_free(G->y);
+        mp_free(G->z);
+    }
 #endif
 
     /* Dispose of allocated MP integers. */
