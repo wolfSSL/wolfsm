@@ -76,6 +76,18 @@ int main(void)
     CHECK(wc_ecc_sm2_verify_hash_ex(&r, &s, NULL, sizeof(digest), &verified,
         &key) == BAD_FUNC_ARG);
 
+    /* A scalar of one is in range, even when the signature does not match. */
+    CHECK(mp_set(&r, 1) == MP_OKAY);
+    CHECK(wc_ecc_sm2_verify_hash_ex(&r, &s, digest, sizeof(digest), &verified,
+        &key) == MP_OKAY);
+    CHECK(verified == 0);
+
+    CHECK(mp_read_radix(&r, rHex, MP_RADIX_HEX) == MP_OKAY);
+    CHECK(mp_set(&s, 1) == MP_OKAY);
+    CHECK(wc_ecc_sm2_verify_hash_ex(&r, &s, digest, sizeof(digest), &verified,
+        &key) == MP_OKAY);
+    CHECK(verified == 0);
+
     CHECK(mp_set(&r, 0) == MP_OKAY);
     CHECK(mp_set(&s, 0) == MP_OKAY);
     CHECK(wc_ecc_sm2_verify_hash_ex(&r, &s, digest, sizeof(digest), &verified,
