@@ -47,7 +47,7 @@ module Ecc_SM2
     puts "/* The order of the curve P#{@total}. */"
     decl_num("order", @order)
     puts "#endif"
-    puts "#if defined(HAVE_ECC_SIGN)"
+    puts "#if defined(HAVE_ECC_SIGN) || !defined(WC_NO_RNG)"
     puts "/* The order of the curve P#{@total} minus 2. */"
     decl_num("order2", @order-2)
     puts "#endif"

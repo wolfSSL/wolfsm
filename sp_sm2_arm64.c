@@ -198,7 +198,7 @@ static const sp_digit p256_sm2_order[4] = {
     0xfffffffeffffffffL
 };
 #endif
-#if defined(HAVE_ECC_SIGN)
+#if defined(HAVE_ECC_SIGN) || !defined(WC_NO_RNG)
 /* The order of the curve P256 minus 2. */
 static const sp_digit p256_sm2_order2[4] = {
     0x53bbf40939d54121L,0x7203df6b21c6052bL,0xffffffffffffffffL,
