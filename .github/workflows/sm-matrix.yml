@@ -57,6 +57,10 @@ jobs:
             flags: '--enable-fastmath'
             cflags: '-DWOLFSSL_NO_MALLOC'
             verify_only: true
+          - name: verify-only-sp-c
+            flags: '--enable-sp'
+            cflags: ''
+            verify_only: true
     env:
       SM_FLAGS: >-
         --enable-sm3 --enable-sm4-ecb --enable-sm4-cbc --enable-sm4-ctr
@@ -92,7 +96,7 @@ jobs:
           make -j"$(nproc)"
 
       - name: SM2 verify-only regression test
-        if: matrix.config.verify_only
+        if: matrix.config.verify_only && matrix.config.name != 'verify-only-sp-c'
         run: |
           cc -Wall -Wextra -Werror -I../wolfssl tests/sm2-verify-only.c \
               ../wolfssl/src/.libs/libwolfssl.a -pthread -lm -o sm2-verify-only

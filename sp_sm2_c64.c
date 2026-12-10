@@ -218,11 +218,13 @@ static const sp_digit p256_sm2_order[5] = {
     0x0fffffffeffffL
 };
 #endif
+#if defined(HAVE_ECC_SIGN) || !defined(WC_NO_RNG)
 /* The order of the curve P256 minus 2. */
 static const sp_digit p256_sm2_order2[5] = {
     0xbf40939d54121L,0x6b21c6052b53bL,0xfffffff7203dfL,0xfffffffffffffL,
     0x0fffffffeffffL
 };
+#endif
 #if defined(HAVE_ECC_SIGN)
 /* The Montgomery normalizer for order of the curve P256. */
 static const sp_digit p256_sm2_norm_order[5] = {
@@ -5329,11 +5331,13 @@ int sp_ecc_secret_gen_256_nb(sp_ecc_ctx_t* sp_ctx, const mp_int* priv,
 #endif
 #if defined(HAVE_ECC_SIGN) || defined(HAVE_ECC_VERIFY)
 #ifdef WOLFSSL_SP_SMALL
+#ifdef HAVE_ECC_SIGN
 /* Order-2 for the SM2 P256 curve. */
 static const uint64_t p256_sm2_order_minus_2[4] = {
     0x53bbf40939d54121U,0x7203df6b21c6052bU,0xffffffffffffffffU,
     0xfffffffeffffffffU
 };
+#endif /* HAVE_ECC_SIGN */
 #else
 #ifdef HAVE_ECC_SIGN
 /* The low half of the order-2 of the SM2 P256 curve. */
