@@ -37,6 +37,7 @@ module ModInv_SM2
     if cpu.eql? ""
       order2 = @order-2
       puts "#ifdef WOLFSSL_SP_SMALL"
+      puts "#ifdef HAVE_ECC_SIGN"
       puts "/* Order-2 for the SM2 P256 curve. */"
       puts "static const uint#{@size}_t #{@cname}_order_minus_2[#{@total/@size}] = {"
       print "    "
@@ -47,6 +48,7 @@ module ModInv_SM2
       end
       puts
       puts "};"
+      puts "#endif /* HAVE_ECC_SIGN */"
       puts "#else"
       puts "#ifdef HAVE_ECC_SIGN"
       puts "/* The low half of the order-2 of the SM2 P256 curve. */"
